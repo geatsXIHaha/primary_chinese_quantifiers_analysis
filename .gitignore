@@ -1,0 +1,34 @@
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+frontend/.env.local
+backend/.env
+node_modules/
+.next/
+out/
+coverage/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.sqlite3
+*.db
+uploads/
+ocr_output/
+*.pdf
+
+backend/local_pdfs/
+
+# Researcher-provided seed workbooks/CSV contain source annotations; do not commit them.
+seeds/*.xlsx
+seeds/*.csv
+
+# Vercel CLI link folder and TypeScript incremental build info.
+.vercel/
+*.tsbuildinfo
+
+# AI-analysed dictionary senses quote the dictionary; they live in Supabase, not in Git.
+supabase/import_data/dictionary_*.json

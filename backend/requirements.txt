@@ -1,0 +1,18 @@
+# Core API, database client, LLM (Kimi via the OpenAI-compatible client) and PDF utilities.
+# PaddlePaddle is installed separately by install_backend_windows_cpu.ps1 or install_backend_windows_gpu.ps1.
+fastapi==0.120.0
+uvicorn[standard]==0.38.0
+supabase==2.33.0
+requests==2.32.5
+openai==2.6.1
+# Trust the OS certificate store (self-hosted Kimi behind an internal root CA).
+truststore>=0.10,<1
+pydantic-settings==2.11.0
+python-dotenv==1.2.1
+PyMuPDF==1.26.5
+numpy>=1.26,<3
+Pillow>=10,<13
+openpyxl>=3.1,<4
+pandas>=2.2,<4
+python-multipart>=0.0.20,<1
+beautifulsoup4>=4.12,<5
