@@ -95,13 +95,28 @@ def mark_target(context:str, classifier:str, offset:int|None)->str:
     return f"{context[:offset]}【{classifier}】{context[offset+len(classifier):]}"
 
 
+_OPTION_BRACKET=re.compile(r"[（(]([^（）()]{1,10})[）)]")
+
+
+def is_exercise_option(context:str, classifier:str, offset:int|None)->bool:
+    """True when the candidate is one of several choices inside an exercise bracket, e.g. 一（只 群）小鸟."""
+    if offset is None or context[offset:offset+len(classifier)]!=classifier:
+        offset=context.find(classifier)
+    for m in _OPTION_BRACKET.finditer(context):
+        if m.start(1)<=offset<m.end(1):
+            return len(re.sub(r"[\s、，,／/|｜]","",m.group(1)))>len(classifier)
+    return False
+
+
 def classify_batch(rows:list[dict[str,Any]], dictionary_senses:dict[str,list[str]]|None=None)->list[dict[str,Any]]:
     senses={r["classifier"]:(dictionary_senses or {}).get(r["classifier"],[]) for r in rows}
     payload={"instructions":"逐条分析，不要合并记录。每条 ocr_context 中用【】标出的那一处才是本条要判断的候选；同一句中其他相同的字属于别的记录，不要混淆。输出 sentence 时去掉【】。"
                             "dictionary_senses 是《汉语量词大词典》对各量词义项的研究者整理摘要：判断是否量词、确定搭配与分类时以它为主要依据；没有列出的用法不等于不是量词，需按语境判断。",
              "dictionary_senses":{k:v for k,v in senses.items() if v},
              "occurrences":[{"id":r["id"],"classifier":r["classifier"],"grade":r["grade"],"unit":r["unit_name"],"source_type":r["source_type"],"page":r["pdf_page"],
-                             "ocr_context":mark_target(r["raw_context"],r["classifier"],r.get("context_offset"))} for r in rows]}
+                             "ocr_context":mark_target(r["raw_context"],r["classifier"],r.get("context_offset")),
+                             **({"exercise_option":True} if r["source_type"]=="activity_book" and is_exercise_option(
+                                 r["raw_context"],r["classifier"],r.get("context_offset")) else {})} for r in rows]}
     result=_ask(settings.kimi_model,CLASSIFY_SYSTEM,payload,CLASSIFY_SCHEMA)
     for item in result["items"]:
         item["sentence"]=str(item.get("sentence") or "").replace("【","").replace("】","")
@@ -123,7 +138,10 @@ def compare_one(occurrence:dict[str,Any], dictionary_entries:list[dict[str,Any]]
         "title":entry.get("dictionary_title"),"edition":entry.get("edition"),
         "page":entry.get("page_number"),"original_annotation":entry.get("raw_annotation"),
         "approved_concise_summary":entry.get("concise_summary_final"),
-        "verified_examples":entry.get("examples_json"),"approved_rules":entry.get("usage_rules_json")
+        "verified_examples":entry.get("examples_json"),"approved_rules":entry.get("usage_rules_json"),
+        "approved_senses":[{k:s.get(k) for k in ("sense_label","usage_type","definition_summary","grammar_pattern",
+                            "selectional_constraints","evidence_quote","included_in_core","uncertainty_note")}
+                           for s in entry.get("senses") or [] if s.get("review_status")=="approved"]
       } for entry in dictionary_entries]
     }
     return _ask(settings.kimi_model,NORM_SYSTEM,payload,NORM_SCHEMA)

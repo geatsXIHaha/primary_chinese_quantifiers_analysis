@@ -28,7 +28,7 @@ export async function bulkConfirmOccurrences(formData:FormData){
  for(const r of rows||[]){
   const isQ=r.is_quantifier_final??r.is_quantifier_ai;
   const label=`${r.classifier}（第 ${r.pdf_page} 页）`;
-  if(isQ==null){skipped.push(`${label}：AI 尚未判断`);continue;}
+  if(isQ==null){skipped.push(`${label}：AI 无法判断，需人工决定是／否`);continue;}
   const update:any={is_quantifier_final:isQ,is_reviewed:true,reviewed_by:user.id,reviewed_at:now};
   for(const f of COPIED) update[`${f}_final`]=String(r[`${f}_final`]||r[`${f}_ai`]||"").trim();
   const colors=(r.semantic_color_final?.length?r.semantic_color_final:r.semantic_color_ai)||[];

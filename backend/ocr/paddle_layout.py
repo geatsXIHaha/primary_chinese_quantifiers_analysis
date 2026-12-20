@@ -198,6 +198,25 @@ def _text_layer_blocks(page: Any) -> list[dict[str, Any]]:
     return blocks
 
 
+MAX_RENDER_SIDE = 2600
+MIN_RENDER_SIDE = 1600
+
+
+def _render_zoom(page: Any, zoom: float) -> float:
+    """Zoom for OCR rendering, so oversized or scanned pages don't make PaddleOCR crawl.
+
+    A scanned page is one embedded image; rendering it above that image's own pixel size only
+    upsamples it (no extra detail) while OCR time grows with the pixel count.
+    """
+    long_side = max(page.rect.width, page.rect.height)
+    zoom = min(zoom, MAX_RENDER_SIDE / long_side)
+    images = page.get_images()
+    if len(images) == 1:
+        native = max(images[0][2], images[0][3]) / long_side
+        zoom = min(zoom, max(native, MIN_RENDER_SIDE / long_side))
+    return zoom
+
+
 def iter_pdf_layout_pages(pdf_source: bytes | str | Path, start_page: int | None = None,
                           end_page: int | None = None) -> Iterator[tuple[int, dict[str, Any]]]:
     """Yield (1-based PDF page number, page payload) while retaining only one page at a time.
@@ -241,12 +260,14 @@ def iter_pdf_layout_pages(pdf_source: bytes | str | Path, start_page: int | None
                     "total_pages": total,
                 }
                 continue
+            page_zoom = _render_zoom(page, zoom)
             pix = page.get_pixmap(
-                matrix=pymupdf.Matrix(zoom, zoom),
+                matrix=pymupdf.Matrix(page_zoom, page_zoom),
                 alpha=False,
                 colorspace=pymupdf.csRGB,
             )
-            image = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+            # A writable copy: PaddleOCR edits the image in place when it does not need to resize it.
+            image = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n).copy()
             if image.shape[-1] == 4:
                 image = image[:, :, :3]
             blocks, markdown_text, layout_json = _run_one_page(_pipeline(), image)
@@ -258,7 +279,7 @@ def iter_pdf_layout_pages(pdf_source: bytes | str | Path, start_page: int | None
                 "text_source": "paddle_ocr",
                 "page_width": pix.width,
                 "page_height": pix.height,
-                "dpi": dpi,
+                "dpi": round(page_zoom * 72),
                 "total_pages": total,
             }
     finally:

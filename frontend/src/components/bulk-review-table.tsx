@@ -12,7 +12,7 @@ function Verdict({ r }: { r: any }) {
   const value = r.is_quantifier_final ?? r.is_quantifier_ai;
   const edited = r.is_quantifier_final != null && r.is_quantifier_final !== r.is_quantifier_ai;
   return <>
-    <span className={`verdict ${value === true ? "yes" : value === false ? "no" : ""}`}>{value === true ? "✓ 是" : value === false ? "✗ 否" : "未分析"}</span>
+    <span className={`verdict ${value === true ? "yes" : value === false ? "no" : ""}`}>{value === true ? "✓ 是" : value === false ? "✗ 否" : r.llm_status === "completed" ? "? 无法判断" : "未分析"}</span>
     {edited && <div className="muted">人工已改</div>}
     {r.is_reviewed && r.is_quantifier_final != null && <div className="muted">已确认</div>}
   </>;

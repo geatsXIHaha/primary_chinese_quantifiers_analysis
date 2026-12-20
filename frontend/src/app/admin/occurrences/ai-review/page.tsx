@@ -3,7 +3,7 @@ import { requireEditor } from "@/lib/auth";
 import BulkReviewTable from "@/components/bulk-review-table";
 
 type Search = { ai?: string; status?: string; q?: string; doc?: string; page?: string; size?: string };
-const AI: [string, string][] = [["", "全部"], ["yes", "✓ 是量词"], ["no", "✗ 不是量词"], ["none", "未分析"]];
+const AI: [string, string][] = [["", "全部"], ["yes", "✓ 是量词"], ["no", "✗ 不是量词"], ["none", "? AI 无法判断／未分析"]];
 const STATUS: [string, string][] = [["", "待确认"], ["confirmed", "已确认"], ["all", "全部"]];
 
 // Bulk check of the LLM drafts: filter by the AI's verdict, tick rows, confirm them in one go.

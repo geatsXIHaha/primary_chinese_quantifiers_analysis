@@ -370,6 +370,14 @@ def process_classification(payload: dict, job_id: str | None = None) -> dict:
     return {"classified": done, "failed": failed, "total": total, "force": force}
 
 
+def _entry_approved(entry: dict) -> bool:
+    """An entry is usable once every analysed sense is approved, or (older workflow) its
+    whole-entry concise summary was approved."""
+    if entry["senses"]:
+        return all(s.get("review_status") == "approved" for s in entry["senses"])
+    return bool(entry.get("summary_reviewed") and (entry.get("concise_summary_final") or "").strip())
+
+
 def process_norm_comparison(payload: dict, job_id: str | None = None) -> dict:
     base = supabase.table("occurrence_candidates").select("*").eq("is_active", True).eq(
         "is_reviewed", True
@@ -384,8 +392,13 @@ def process_norm_comparison(payload: dict, job_id: str | None = None) -> dict:
     entries = supabase.table("dictionary_entries").select("*").eq(
         "dictionary_title", "《汉语量词大词典》"
     ).execute().data or []
+    # Each entry's analysed senses (dictionary_uses) are the main evidence for the comparison.
+    senses_by_entry: dict[str, list[dict]] = {}
+    for use in supabase.table("dictionary_uses").select("*").execute().data or []:
+        senses_by_entry.setdefault(use["dictionary_entry_id"], []).append(use)
     by_term: dict[str, list[dict]] = {}
     for entry in entries:
+        entry["senses"] = senses_by_entry.get(entry["id"], [])
         term = quantifier_map.get(entry["quantifier_id"])
         if term:
             by_term.setdefault(term, []).append(entry)
@@ -409,7 +422,7 @@ def process_norm_comparison(payload: dict, job_id: str | None = None) -> dict:
                 already_done += 1
                 continue
             candidates = by_term.get(occurrence["classifier"], [])
-            nonempty = [e for e in candidates if (e.get("raw_annotation") or "").strip()]
+            nonempty = [e for e in candidates if (e.get("raw_annotation") or "").strip() or e["senses"]]
             if not nonempty:
                 supabase.table("occurrence_candidates").update({
                     "dictionary_norm_status": "dictionary_annotation_missing",
@@ -418,12 +431,12 @@ def process_norm_comparison(payload: dict, job_id: str | None = None) -> dict:
                 }).eq("id", occurrence["id"]).execute()
                 missing += 1
                 continue
-            approved = [e for e in nonempty if e.get("summary_reviewed") and (e.get("concise_summary_final") or "").strip()]
+            approved = [e for e in nonempty if _entry_approved(e)]
             if not approved or len(approved) != len(nonempty):
                 supabase.table("occurrence_candidates").update({
                     "dictionary_norm_status": "needs_dictionary_review",
                     "dictionary_norm_ai": None,
-                    "dictionary_norm_reason_ai": "已找到该量词的词典原始注释，但相关词典页／义项尚未全部完成研究者审核；暂不执行规范判断。",
+                    "dictionary_norm_reason_ai": "已找到该量词的词典资料，但仍有义项（dictionary_uses）未审核；请在“教材量词 → 编辑”批准全部义项后重新对照。",
                 }).eq("id", occurrence["id"]).execute()
                 waiting += 1
                 continue
