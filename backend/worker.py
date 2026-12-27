@@ -13,7 +13,7 @@ from supabase import create_client
 
 from settings import settings
 from ocr.paddle_layout import iter_pdf_layout_pages
-from ocr.candidate_extractor import find_occurrences, tag_block_roles
+from ocr.candidate_extractor import find_occurrences, select_quantifiers, tag_block_roles
 from llm.tasks import classify_batch, compare_one, summarize_dictionary
 from llm.taxonomy import normalise_classification
 
@@ -122,11 +122,13 @@ def process_ocr_document(payload: dict, job_id: str | None = None) -> dict:
         if not ranges:
             raise RuntimeError("这份课本／活动本／教师指南尚未设置 PDF 页码—单元映射。请先完成映射再启动 OCR。")
 
-    terms = [r["classifier"] for r in (
+    active_terms = [r["classifier"] for r in (
         supabase.table("curriculum_quantifiers").select("classifier").eq("is_active", True).execute().data or []
     )]
+    requested_terms = payload.get("classifiers")
+    terms = select_quantifiers(active_terms, requested_terms)
     if not terms:
-        raise RuntimeError("尚未导入28个教材必教量词，请先导入 seeds Excel。")
+        raise RuntimeError("尚未导入启用中的教材量词，请先导入量词清单。")
 
     local_pdf_path = Path(settings.local_pdf_dir) / str(document_id) / "source.pdf"
     if not local_pdf_path.is_file():
@@ -152,7 +154,7 @@ def process_ocr_document(payload: dict, job_id: str | None = None) -> dict:
         dictionary_entries_added = 0
         total_pages = None
         quantifier_rows = supabase.table("curriculum_quantifiers").select("id,classifier").eq("is_active", True).execute().data or []
-        term_to_id = {r["classifier"]: r["id"] for r in quantifier_rows}
+        term_to_id = {r["classifier"]: r["id"] for r in quantifier_rows if r["classifier"] in terms}
 
         start_page = int(payload.get("start_page") or 1)
         end_page = min(pdf_total_pages, int(payload.get("end_page") or pdf_total_pages))
@@ -221,6 +223,8 @@ def process_ocr_document(payload: dict, job_id: str | None = None) -> dict:
             stale = supabase.table("occurrence_candidates").update({"is_active": False}).eq(
                 "document_id", document_id
             ).eq("is_active", True).neq("ocr_run_id", run_id)
+            if requested_terms is not None:
+                stale = stale.in_("classifier", terms)
             if partial:
                 stale = stale.gte("pdf_page", start_page).lte("pdf_page", end_page)
             stale.execute()

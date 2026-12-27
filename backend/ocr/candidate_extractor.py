@@ -15,6 +15,22 @@ ACTIVITY_REF = re.compile(r"^活动本\s*[上下]册.*\d+\s*页", re.S)
 EXCLUDED_ROLES = {"teacher_note", "vocabulary", "page_number"}
 
 
+def select_quantifiers(available: list[str], requested: Any = None) -> list[str]:
+    """Validate an optional quantifier subset against the active dictionary."""
+    active = list(dict.fromkeys(str(term).strip() for term in available if str(term).strip()))
+    if requested is None:
+        return active
+    if not isinstance(requested, list) or not requested or any(
+        not isinstance(term, str) or not term.strip() for term in requested
+    ):
+        raise ValueError("指定量词必须是非空的量词清单。")
+    selected = {term.strip() for term in requested}
+    unknown = selected.difference(active)
+    if unknown:
+        raise ValueError(f"指定量词未启用或不存在：{'、'.join(sorted(unknown))}")
+    return [term for term in active if term in selected]
+
+
 def _top(block: dict[str, Any]) -> float:
     ys = [p[1] for p in block.get("polygon") or [] if isinstance(p, (list, tuple)) and len(p) >= 2]
     return min(ys, default=0.0)
