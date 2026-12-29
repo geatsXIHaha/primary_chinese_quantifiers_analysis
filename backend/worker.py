@@ -407,66 +407,91 @@ def process_norm_comparison(payload: dict, job_id: str | None = None) -> dict:
         if term:
             by_term.setdefault(term, []).append(entry)
 
-    page_size = 100
-    offset = 0
-    compared = missing = waiting = already_done = 0
     max_records = int(payload.get("limit", 10000))
-    while compared + missing + waiting + already_done < max_records:
-        rows = base.order("created_at").order("id").range(offset, offset + page_size - 1).execute().data or []
-        if not rows:
+    rows: list[dict] = []
+    while len(rows) < max_records:
+        page = base.order("created_at").order("id").range(len(rows), len(rows) + 999).execute().data or []
+        rows += page
+        if len(page) < 1000:
             break
-        offset += len(rows)
-        for occurrence in rows:
-            if compared + missing + waiting + already_done >= max_records:
-                break
-            status = str(occurrence.get("dictionary_norm_status") or "not_run")
-            if not payload.get("force") and status in {
-                "supported", "explicit_mismatch", "conditional", "not_specified"
-            }:
-                already_done += 1
-                continue
-            candidates = by_term.get(occurrence["classifier"], [])
-            nonempty = [e for e in candidates if (e.get("raw_annotation") or "").strip() or e["senses"]]
-            if not nonempty:
-                supabase.table("occurrence_candidates").update({
-                    "dictionary_norm_status": "dictionary_annotation_missing",
-                    "dictionary_norm_ai": None,
-                    "dictionary_norm_reason_ai": "尚未找到《汉语量词大词典》中该词的已导入资料；请核对原书，不能据此判定不规范。",
-                }).eq("id", occurrence["id"]).execute()
-                missing += 1
-                continue
-            approved = [e for e in nonempty if _entry_approved(e)]
-            if not approved or len(approved) != len(nonempty):
-                supabase.table("occurrence_candidates").update({
-                    "dictionary_norm_status": "needs_dictionary_review",
-                    "dictionary_norm_ai": None,
-                    "dictionary_norm_reason_ai": "已找到该量词的词典资料，但仍有义项（dictionary_uses）未审核；请在“教材量词 → 编辑”批准全部义项后重新对照。",
-                }).eq("id", occurrence["id"]).execute()
-                waiting += 1
-                continue
-            result = compare_one(occurrence, approved)
-            norm_bool = True if result["result"] == "supported" else False if result["result"] == "explicit_mismatch" else None
+    rows = rows[:max_records]
+    total = len(rows)
+    compared = missing = waiting = already_done = failed = 0
+    to_compare: list[tuple[dict, list[dict]]] = []
+    for occurrence in rows:
+        status = str(occurrence.get("dictionary_norm_status") or "not_run")
+        if not payload.get("force") and status in {
+            "supported", "explicit_mismatch", "conditional", "not_specified"
+        }:
+            already_done += 1
+            continue
+        candidates = by_term.get(occurrence["classifier"], [])
+        nonempty = [e for e in candidates if (e.get("raw_annotation") or "").strip() or e["senses"]]
+        if not nonempty:
             supabase.table("occurrence_candidates").update({
-                "dictionary_entry_id": approved[0]["id"],
-                "dictionary_entry_ids": [e["id"] for e in approved],
-                "dictionary_norm_ai": norm_bool,
-                "dictionary_norm_status": result["result"],
-                "dictionary_norm_reason_ai": result["reason"],
-                "dictionary_norm_conditions_ai": result["conditions"],
-                "dictionary_evidence_text": result["evidence_text"],
-                "dictionary_evidence_page": result["evidence_page"],
+                "dictionary_norm_status": "dictionary_annotation_missing",
+                "dictionary_norm_ai": None,
+                "dictionary_norm_reason_ai": "尚未找到《汉语量词大词典》中该词的已导入资料；请核对原书，不能据此判定不规范。",
             }).eq("id", occurrence["id"]).execute()
-            compared += 1
-        if job_id:
-            report_progress(job_id, progress=min(95, int((compared + missing + waiting + already_done) / max_records * 95)), message=f"规范对照处理 {compared + missing + waiting + already_done} 条实例")
-        if len(rows) < page_size:
-            break
+            missing += 1
+            continue
+        approved = [e for e in nonempty if _entry_approved(e)]
+        if not approved or len(approved) != len(nonempty):
+            supabase.table("occurrence_candidates").update({
+                "dictionary_norm_status": "needs_dictionary_review",
+                "dictionary_norm_ai": None,
+                "dictionary_norm_reason_ai": "已找到该量词的词典资料，但仍有义项（dictionary_uses）未审核；请在“教材量词 → 编辑”批准全部义项后重新对照。",
+            }).eq("id", occurrence["id"]).execute()
+            waiting += 1
+            continue
+        to_compare.append((occurrence, approved))
+
+    def compare_safely(item: tuple[dict, list[dict]]) -> dict | Exception:
+        try:
+            return compare_one(*item)
+        except Exception as exc:  # network errors, invalid JSON: the row stays 未对照 and the next run retries it
+            return exc
+
+    def progress_message() -> str:
+        text = f"已对照 {compared}/{len(to_compare)} 条"
+        if already_done or missing or waiting:
+            text += f"（另有 {already_done} 条已有结果跳过，{missing + waiting} 条待词典资料）"
+        return text + (f"，{failed} 条失败（下次运行会重试）" if failed else "")
+
+    if job_id:
+        report_progress(job_id, progress=1, message=progress_message())
+    workers = max(1, settings.llm_concurrency)
+    chunk = workers * 5
+    # LLM calls run in parallel; database writes stay on this thread.
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for start in range(0, len(to_compare), chunk):
+            part = to_compare[start:start + chunk]
+            for (occurrence, approved), result in zip(part, pool.map(compare_safely, part)):
+                if isinstance(result, Exception):
+                    failed += 1
+                    continue
+                norm_bool = True if result["result"] == "supported" else False if result["result"] == "explicit_mismatch" else None
+                supabase.table("occurrence_candidates").update({
+                    "dictionary_entry_id": approved[0]["id"],
+                    "dictionary_entry_ids": [e["id"] for e in approved],
+                    "dictionary_norm_ai": norm_bool,
+                    "dictionary_norm_status": result["result"],
+                    "dictionary_norm_reason_ai": result["reason"],
+                    "dictionary_norm_conditions_ai": result["conditions"],
+                    "dictionary_evidence_text": result["evidence_text"],
+                    "dictionary_evidence_page": result["evidence_page"],
+                }).eq("id", occurrence["id"]).execute()
+                compared += 1
+            if job_id:
+                done = compared + failed
+                report_progress(job_id, progress=min(95, max(1, int(done / max(len(to_compare), 1) * 95))), message=progress_message())
     return {
         "compared": compared,
         "dictionary_annotation_missing": missing,
         "waiting_dictionary_review": waiting,
         "already_has_ai_result": already_done,
-        "limit": max_records,
+        "failed": failed,
+        "total": total,
     }
 
 

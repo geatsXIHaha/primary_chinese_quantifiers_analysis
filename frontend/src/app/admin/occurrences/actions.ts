@@ -120,6 +120,43 @@ export async function saveNorm(formData:FormData){
  });
 }
 
+// Bulk 规范审核: verdict "true" (符合规范) / "false" (有明确反证) for every selected row, or "undo".
+// Like saveNorm, a verdict needs the dictionary quote and page; rows without them are skipped.
+export async function bulkConfirmNorm(formData:FormData){
+ return attempt(async()=>{
+ const {supabase,user}=await requireEditor();
+ const ids=[...new Set(formData.getAll("ids").map(String).filter(Boolean))];
+ const verdict=String(formData.get("verdict")||"");
+ if(!ids.length) throw new Error("请先勾选记录。");
+ if(ids.length>MAX_BULK) throw new Error(`一次最多处理 ${MAX_BULK} 条。`);
+ if(!["true","false","undo"].includes(verdict)) throw new Error("规范判断无效");
+ if(verdict==="undo"){
+  const {error}=await supabase.from("occurrence_candidates").update({norm_reviewed:false,dictionary_norm_final:null,norm_reviewed_by:null,norm_reviewed_at:null}).in("id",ids);
+  if(error) throw new Error(error.message);
+  revalidateLists();
+  return `已撤销 ${ids.length} 条的规范确认，移回待确认。`;
+ }
+ const {data:rows,error}=await supabase.from("occurrence_candidates").select("id,classifier,pdf_page,is_reviewed,is_quantifier_final,dictionary_evidence_text,dictionary_evidence_page").in("id",ids);
+ if(error) throw new Error(error.message);
+ const skipped:string[]=[]; const ok:string[]=[];
+ for(const r of rows||[]){
+  const label=`${r.classifier}（第 ${r.pdf_page} 页）`;
+  if(!r.is_reviewed||r.is_quantifier_final!==true){skipped.push(`${label}：尚未确认是量词`);continue;}
+  if(!String(r.dictionary_evidence_text||"").trim()||!String(r.dictionary_evidence_page||"").trim()){skipped.push(`${label}：缺词典证据或页码`);continue;}
+  ok.push(r.id);
+ }
+ if(ok.length){
+  const {error:updateError}=await supabase.from("occurrence_candidates").update({dictionary_norm_final:verdict==="true",norm_reviewed:true,norm_reviewed_by:user.id,norm_reviewed_at:new Date().toISOString()}).in("id",ok);
+  if(updateError) throw new Error(updateError.message);
+ }
+ revalidateLists(); for(const s of ["textbook","activity_book","teacher_guide"]) revalidatePath(`/admin/norm/${s}`);
+ let message=`已确认 ${ok.length} 条为${verdict==="true"?"符合规范":"有明确反证（不符合）"}。`;
+ if(skipped.length) message+=` 跳过 ${skipped.length} 条，请点“修改”逐条处理：${skipped.slice(0,5).join("；")}${skipped.length>5?"……":""}`;
+ if(!ok.length) throw new Error(message);
+ return message;
+ });
+}
+
 export async function addManualOccurrence(formData:FormData){
  return attempt(async()=>{
  const {supabase}=await requireEditor();const documentId=String(formData.get("document_id")||"");
