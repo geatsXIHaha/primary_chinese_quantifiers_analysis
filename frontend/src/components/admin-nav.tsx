@@ -7,6 +7,7 @@ const GROUPS: { title: string; links: [string, string][] }[] = [
   { title: "审核", links: [["/admin/occurrences/ai-review", "AI 结果批量确认"], ["/admin/occurrences/unreviewed", "未审核候选"], ["/admin/occurrences/not_quantifier", "非量词归档"]] },
   { title: "量词总汇", links: [["/admin/occurrences/textbook", "课本"], ["/admin/occurrences/activity_book", "活动本"], ["/admin/occurrences/teacher_guide", "教师指南"]] },
   { title: "规范版", links: [["/admin/norm/textbook", "课本"], ["/admin/norm/activity_book", "活动本"], ["/admin/norm/teacher_guide", "教师指南"]] },
+  { title: "输出", links: [["/admin/report", "量词统计"]] },
 ];
 
 export default function AdminNav({ role }: { role: string }) {

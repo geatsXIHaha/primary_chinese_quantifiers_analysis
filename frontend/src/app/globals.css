@@ -24,3 +24,7 @@ details>summary{cursor:pointer}details>summary:hover{color:#183e63}
 .bulk-bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:14px;align-items:center;background:white;border:1px solid #e3e9f0;border-radius:12px;padding:10px 14px;box-shadow:0 2px 8px #10203010}
 .bulk-table{font-size:12px}.bulk-table td.wide{min-width:240px}.bulk-table tbody tr{cursor:pointer}.bulk-table tbody tr:hover{background:#f7f9fc}.bulk-table tbody tr.selected{background:#eaf2fb}.bulk-table .warn{color:#b54708}
 .tab{padding:8px 16px;border-radius:9px;border:1px solid #d5dee8;background:white;color:#183e63;font-weight:650}.tab:hover{background:#f0f5fa}.tab.active{background:#183e63;color:white;border-color:#183e63}
+.report-table th.num,.report-table td.num{text-align:right;white-space:nowrap}
+.report-table .zero{color:#b8c4d0}
+.report-table tr.group-start td{border-top:2px solid #9db4cc}
+.report-table tfoot th{background:#eef3f8;border-top:2px solid #183e63}
