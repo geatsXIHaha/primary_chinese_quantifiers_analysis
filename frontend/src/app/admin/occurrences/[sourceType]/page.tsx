@@ -58,6 +58,8 @@ export default async function OccurrencePage({params,searchParams}:{params:Promi
    <label>资料<select className="input" name="doc" defaultValue={sp.doc||""}><option value="">全部</option>{docsForSource.map((d:any)=><option key={d.id} value={d.id}>{d.grade}｜{d.title}</option>)}</select></label>
    <button className="button secondary">筛选</button>{(sp.q||sp.doc||sp.norm||sp.nr)&&<Link className="muted" href="?">清除筛选</Link>}
    <span style={{marginLeft:"auto"}}><strong>{total}</strong> 条｜第 {page}/{pageCount} 页</span>
+   {!isQueue&&<a className="button secondary" title="导出所有符合当前筛选的记录（不只本页）" href={`/api/export?${new URLSearchParams(Object.fromEntries(Object.entries({kind:"detail",src:sourceType,q:sp.q||"",doc:sp.doc||"",ainorm:sp.norm||"",nr:sp.nr||""}).filter(([,v])=>v)))}`}>导出 Excel</a>}
+   {!isQueue&&<a className="button secondary" href={`/api/export?kind=detail&src=${sourceType}`}>导出全部{labels[sourceType]?.slice(0,labels[sourceType].indexOf("量词"))}量词</a>}
    {sourceType==="unreviewed"&&data?.[0]&&<Link className="button" href={`/admin/occurrences/review/${data[0].id}`}>从第一条开始审核 →</Link>}
   </form>
   {!isQueue?<NormBulkTable rows={data||[]} backHref={`/admin/occurrences/${sourceType}${link({})}`}/>:<div className="table-wrap"><table><thead><tr><th>年级</th><th>单元</th><th>页</th><th>量词</th><th>完整句子</th><th>搭配短语</th><th>中心语</th><th>AI</th><th>人工</th>{!isQueue&&<th>规范</th>}<th></th></tr></thead><tbody>

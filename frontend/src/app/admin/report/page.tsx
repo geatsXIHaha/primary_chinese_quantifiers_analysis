@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { requireEditor } from "@/lib/auth";
+import { loadUnitGroups, assignGroups, unitRank } from "@/lib/units";
 
 type Search = { view?: string; norm?: string; src?: string };
 const GRADES = ["一年级", "二年级", "三年级", "四年级", "五年级", "六年级"];
 const SOURCES: [string, string][] = [["", "全部资料"], ["textbook", "课本"], ["activity_book", "活动本"], ["teacher_guide", "教师指南"]];
-const VIEWS: [string, string][] = [["", "简要版（按年级）"], ["detail", "仔细版（按年级＋单元）"]];
+const VIEWS: [string, string][] = [["", "简要版（按年级）"], ["detail", "仔细版（按年级＋单元，单元已归并）"]];
 const NORMS: [string, string][] = [["", "全部已确认量词"], ["yes", "规范"], ["no", "不规范"], ["pending", "规范待确认"]];
 
 // One row of the table: a grade, or (仔细版) a grade's unit.
@@ -17,7 +18,7 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
   const { data: quantifiers } = await supabase.from("curriculum_quantifiers").select("classifier").eq("is_active", true).order("classifier");
   const rows: any[] = [];
   while (true) {
-    let query = supabase.from("occurrence_candidates").select("grade,unit_name,classifier,pdf_page,source_type,norm_reviewed,dictionary_norm_final")
+    let query = supabase.from("occurrence_candidates").select("document_id,grade,unit_name,classifier,pdf_page,source_type,norm_reviewed,dictionary_norm_final")
       .eq("is_active", true).eq("is_reviewed", true).eq("is_quantifier_final", true);
     if (sp.src) query = query.eq("source_type", sp.src);
     if (sp.norm === "yes") query = query.eq("norm_reviewed", true).eq("dictionary_norm_final", true);
@@ -30,20 +31,17 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
   }
 
   const detail = sp.view === "detail";
-  const lines = new Map<string, Line & { page: number }>();
+  assignGroups(rows, await loadUnitGroups(supabase));
+  const lines = new Map<string, Line>();
   for (const r of rows) {
-    const unit = r.unit_name || "单元未标注";
-    const key = detail ? `${r.grade}|${unit}` : r.grade;
+    const key = detail ? `${r.grade}|${r.unit_group}` : r.grade;
     let line = lines.get(key);
-    if (!line) lines.set(key, line = { grade: r.grade, unit: detail ? unit : undefined, counts: new Map(), total: 0, page: Infinity });
+    if (!line) lines.set(key, line = { grade: r.grade, unit: detail ? r.unit_group : undefined, counts: new Map(), total: 0 });
     line.counts.set(r.classifier, (line.counts.get(r.classifier) || 0) + 1);
     line.total += 1;
-    // Units are ordered by where they start in the 课本; units only in other books use their own pages.
-    const page = r.source_type === "textbook" ? r.pdf_page : r.pdf_page + 10000;
-    line.page = Math.min(line.page, page);
   }
   const gradeRank = (g: string) => { const i = GRADES.indexOf(g); return i < 0 ? 99 : i; };
-  const ordered = [...lines.values()].sort((a, b) => gradeRank(a.grade) - gradeRank(b.grade) || a.page - b.page);
+  const ordered = [...lines.values()].sort((a, b) => gradeRank(a.grade) - gradeRank(b.grade) || unitRank(a.unit || "") - unitRank(b.unit || ""));
 
   const terms = (quantifiers || []).map((q: any) => q.classifier as string);
   const columnTotals = new Map(terms.map(t => [t, rows.filter(r => r.classifier === t).length]));
@@ -54,10 +52,8 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
     for (const [k, v] of Object.entries({ ...sp, ...changes })) if (v) merged[k] = String(v);
     return `?${new URLSearchParams(merged)}`;
   };
-  const csv = [["年级", ...(detail ? ["单元"] : []), ...terms, "合计", "量词种数"].join(","),
-    ...ordered.map(l => [l.grade, ...(detail ? [l.unit] : []), ...terms.map(t => l.counts.get(t) || 0), l.total, kinds(l)].join(",")),
-    ["总计", ...(detail ? [""] : []), ...terms.map(t => columnTotals.get(t)), rows.length, terms.filter(t => columnTotals.get(t)).length].join(",")].join("\n");
-  const fileName = `量词统计_${SOURCES.find(s => s[0] === (sp.src || ""))![1]}_${NORMS.find(n => n[0] === (sp.norm || ""))![1]}_${detail ? "仔细版" : "简要版"}.csv`;
+  const exportHref = (kind: string, extra: Record<string, string> = {}) =>
+    `/api/export?${new URLSearchParams(Object.fromEntries(Object.entries({ kind, src: sp.src || "", norm: sp.norm || "", view: sp.view || "", ...extra }).filter(([, v]) => v)))}`;
 
   let previousGrade = "";
   return <section className="stack">
@@ -66,7 +62,14 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
     <div className="row"><span className="muted">资料：</span>{SOURCES.map(([v, label]) => <Link key={v} className={`chip ${(sp.src || "") === v ? "active" : ""}`} href={link({ src: v })}>{label}</Link>)}</div>
     <div className="row"><span className="muted">显示：</span>{VIEWS.map(([v, label]) => <Link key={v} className={`chip ${(sp.view || "") === v ? "active" : ""}`} href={link({ view: v })}>{label}</Link>)}</div>
     <div className="row"><span className="muted">规范：</span>{NORMS.map(([v, label]) => <Link key={v} className={`chip ${(sp.norm || "") === v ? "active" : ""} ${v}`} href={link({ norm: v })}>{label}</Link>)}
-      <a className="button small secondary" style={{ marginLeft: "auto" }} href={`data:text/csv;charset=utf-8,${encodeURIComponent("\uFEFF" + csv)}`} download={fileName}>下载 CSV（Excel）</a></div>
+</div>
+    <div className="row export-bar"><span className="muted">导出 Excel：</span>
+      <a className="button small" href={exportHref("report")}>当前表格</a>
+      <a className="button small secondary" href={exportHref("report", { view: detail ? "" : "detail" })}>{detail ? "简要版表格" : "仔细版表格"}</a>
+      <a className="button small secondary" href={exportHref("detail", { view: "" })}>当前筛选的明细记录</a>
+      <a className="button small secondary" href="/api/export?kind=progress">审核进度</a>
+      <a className="button small secondary" href="/api/export?kind=all">⬇ 完整统计工作簿（全部表格）</a>
+    </div>
     <div className="table-wrap"><table className="report-table"><thead><tr>
       <th>年级</th>{detail && <th>单元</th>}{terms.map(t => <th key={t} className="num">{t}</th>)}<th className="num">合计</th><th className="num">量词种数</th>
     </tr></thead><tbody>

@@ -28,3 +28,10 @@ details>summary{cursor:pointer}details>summary:hover{color:#183e63}
 .report-table .zero{color:#b8c4d0}
 .report-table tr.group-start td{border-top:2px solid #9db4cc}
 .report-table tfoot th{background:#eef3f8;border-top:2px solid #183e63}
+
+/* 输出 analysis pages */
+.status-ok { color: #15803d; }
+.status-warn { color: #b45309; }
+.status-bad { color: #b91c1c; font-weight: 600; }
+.report-table.matrix th, .report-table.matrix td { padding: 2px 4px; text-align: center; font-size: 12px; min-width: 22px; }
+.report-table.matrix td.hit { background: #dbeafe; font-weight: 600; }
